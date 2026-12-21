@@ -20,7 +20,7 @@ from app.schemas import (
 from app.services.connectors.imap import (
     friendly_imap_error,
     normalize_imap_password,
-    resolve_mail_hosts,
+    resolve_mail_hosts_smart,
     test_imap_connection,
 )
 
@@ -66,7 +66,7 @@ async def email_login(body: EmailLoginRequest, svc: Svc) -> dict[str, Any]:
     if "@" not in clean_email:
         raise HTTPException(status_code=400, detail="Please enter a valid email address.")
 
-    imap_host, smtp_host = resolve_mail_hosts(clean_email, body.imap_host, body.smtp_host)
+    imap_host, smtp_host = await resolve_mail_hosts_smart(clean_email, body.imap_host, body.smtp_host)
     clean_password = normalize_imap_password(imap_host, body.password)
     creds = {
         "email_address": clean_email,
@@ -83,7 +83,7 @@ async def email_login(body: EmailLoginRequest, svc: Svc) -> dict[str, Any]:
     except Exception as exc:
         raise HTTPException(
             status_code=401,
-            detail=friendly_imap_error(imap_host, clean_password, exc),
+            detail=friendly_imap_error(imap_host, clean_password, exc, clean_email),
         ) from exc
 
     user, token = await svc.auth.get_or_create_email_user(

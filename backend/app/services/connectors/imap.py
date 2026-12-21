@@ -7,6 +7,8 @@ import contextlib
 import email
 import imaplib
 import smtplib
+import socket
+import struct
 from email.message import EmailMessage as MimeEmailMessage
 from typing import Any
 
@@ -26,6 +28,71 @@ KNOWN_HOSTS: dict[str, tuple[str, int, str, int]] = {
 }
 
 
+def _query_mx_hosts(domain: str, dns_server: str = "8.8.8.8", timeout: float = 2.0) -> list[str]:
+    """Query DNS MX records via UDP so Google/Microsoft-hosted college & custom domains auto-detect."""
+    clean = domain.strip().lower()
+    if not clean or "." not in clean or any(c for c in clean if not (c.isalnum() or c in ".-")):
+        return []
+    try:
+        qname = b"".join(bytes([len(p)]) + p.encode("ascii") for p in clean.split(".") if p) + b"\x00"
+        pkt = struct.pack(">HHHHHH", 0xABCD, 0x0100, 1, 0, 0, 0) + qname + struct.pack(">HH", 15, 1)
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        sock.settimeout(timeout)
+        try:
+            sock.sendto(pkt, (dns_server, 53))
+            data, _ = sock.recvfrom(2048)
+        finally:
+            sock.close()
+        if len(data) < 12:
+            return []
+        ancount = struct.unpack(">H", data[6:8])[0]
+        idx = 12
+        while idx < len(data) and data[idx] != 0:
+            idx += 1 + data[idx]
+        idx += 5
+
+        def _read_name(pos: int) -> tuple[str, int]:
+            labels: list[str] = []
+            jumped = False
+            orig_end = pos
+            for _ in range(32):
+                if pos >= len(data):
+                    break
+                ln = data[pos]
+                if ln == 0:
+                    if not jumped:
+                        orig_end = pos + 1
+                    break
+                if (ln & 0xC0) == 0xC0:
+                    if pos + 1 >= len(data):
+                        break
+                    ptr = struct.unpack(">H", data[pos : pos + 2])[0] & 0x3FFF
+                    if not jumped:
+                        orig_end = pos + 2
+                    jumped = True
+                    pos = ptr
+                    continue
+                labels.append(data[pos + 1 : pos + 1 + ln].decode("ascii", errors="ignore"))
+                pos += 1 + ln
+            return ".".join(labels), orig_end
+
+        hosts: list[str] = []
+        for _ in range(ancount):
+            _, idx = _read_name(idx)
+            if idx + 10 > len(data):
+                break
+            rtype, _, _, rdlen = struct.unpack(">HHIH", data[idx : idx + 10])
+            idx += 10
+            if rtype == 15 and rdlen > 2 and idx + rdlen <= len(data):
+                mx_host, _ = _read_name(idx + 2)
+                if mx_host:
+                    hosts.append(mx_host.lower())
+            idx += rdlen
+        return hosts
+    except Exception:
+        return []
+
+
 def resolve_mail_hosts(email_address: str, imap_host: str | None = None, smtp_host: str | None = None) -> tuple[str, str]:
     domain = email_address.strip().lower().split("@")[-1]
     if domain in KNOWN_HOSTS:
@@ -36,6 +103,27 @@ def resolve_mail_hosts(email_address: str, imap_host: str | None = None, smtp_ho
     return resolved_imap, resolved_smtp
 
 
+async def resolve_mail_hosts_smart(
+    email_address: str, imap_host: str | None = None, smtp_host: str | None = None
+) -> tuple[str, str]:
+    """Detect hosted Google Workspace / Microsoft 365 / Zoho / Yahoo domains via DNS MX records."""
+    domain = email_address.strip().lower().split("@")[-1]
+    if imap_host or domain in KNOWN_HOSTS:
+        return resolve_mail_hosts(email_address, imap_host, smtp_host)
+
+    mx_hosts = await asyncio.to_thread(_query_mx_hosts, domain)
+    mx_joined = " ".join(mx_hosts)
+    if "google.com" in mx_joined or "googlemail.com" in mx_joined:
+        return "imap.gmail.com", smtp_host or "smtp.gmail.com"
+    if "outlook.com" in mx_joined:
+        return "outlook.office365.com", smtp_host or "smtp.office365.com"
+    if "yahoodns.net" in mx_joined:
+        return "imap.mail.yahoo.com", smtp_host or "smtp.mail.yahoo.com"
+    if "zoho." in mx_joined:
+        return "imap.zoho.com", smtp_host or "smtp.zoho.com"
+    return resolve_mail_hosts(email_address, imap_host, smtp_host)
+
+
 def normalize_imap_password(imap_host: str, password: str) -> str:
     """Strip copy-pasted spaces from 16-character Gmail App Passwords."""
     stripped = password.replace(" ", "")
@@ -44,20 +132,26 @@ def normalize_imap_password(imap_host: str, password: str) -> str:
     return password
 
 
-def friendly_imap_error(imap_host: str, password: str, exc: Exception) -> str:
+def friendly_imap_error(imap_host: str, password: str, exc: Exception, email_address: str = "") -> str:
     """Convert raw imaplib byte errors into clear human-readable guidance."""
     raw = str(exc).replace("b'", "").replace("'", "")
     low = raw.lower()
+    domain = email_address.strip().lower().split("@")[-1] if "@" in email_address else ""
     if any(tok in low for tok in ("authenticationfailed", "invalid credentials", "login failed", "authenticate")):
         if "gmail" in imap_host.lower():
+            if domain and domain not in ("gmail.com", "googlemail.com"):
+                return (
+                    f"@{domain} runs on Google Workspace, which blocks regular passwords. "
+                    "Switch to the 'Gmail' tab and click 'Connect Gmail with Google', or use a 16-character App Password."
+                )
             if len(password.replace(" ", "")) != 16:
                 return (
                     "Gmail does not allow your regular Google password here. "
-                    "Click 'Continue with Google' above, or enter a 16-character Google App Password."
+                    "Switch to the 'Gmail' tab and click 'Connect Gmail with Google', or enter a 16-character Google App Password."
                 )
             return (
                 "Incorrect Gmail address or App Password. Double-check your 16-character App Password, "
-                "or click 'Continue with Google' above."
+                "or click 'Connect Gmail with Google' in the Gmail tab."
             )
         if any(d in imap_host.lower() for d in ("office365", "outlook", "yahoo")):
             return (
@@ -66,7 +160,7 @@ def friendly_imap_error(imap_host: str, password: str, exc: Exception) -> str:
             )
         return "Incorrect email address or password. Please verify your credentials and try again."
     if any(tok in low for tok in ("getaddrinfo", "timed out", "connection refused", "unreachable", "errno")):
-        return f"Could not connect to mail server ({imap_host}). Please check the domain or Custom Server settings."
+        return f"Could not connect to mail server ({imap_host}). Please check the domain or Server settings."
     return f"Could not sign in via {imap_host}: {raw}"
 
 

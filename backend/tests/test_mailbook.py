@@ -371,3 +371,21 @@ def test_account_register_login_and_then_connect_mailbox(client: TestClient) -> 
         assert acc.status_code == 200, acc.text
         assert acc.json()["account"]["email_address"] == "tracked@outlook.com"
         assert len(client.get("/api/v1/accounts", headers=headers).json()) == 1
+
+
+def test_mx_auto_detection_resolves_google_workspace_domain(client: TestClient) -> None:
+    with (
+        patch("app.services.connectors.imap._query_mx_hosts", return_value=["aspmx.l.google.com"]),
+        patch(
+            "app.api.auth.test_imap_connection",
+            new=AsyncMock(side_effect=Exception("b'[AUTHENTICATIONFAILED] Invalid credentials'")),
+        ),
+    ):
+        res = client.post(
+            "/api/v1/auth/email-login",
+            json={"email_address": "student@bmsit.in", "password": "normalpassword"},
+        )
+        assert res.status_code == 401
+        detail = res.json()["detail"]
+        assert "Google Workspace" in detail
+        assert "imap.bmsit.in" not in detail

@@ -16,7 +16,7 @@ from app.api.deps import CurrentUser, Svc
 from app.db import User
 from app.schemas import ImapConnectRequest
 from app.services.connectors.gmail import build_oauth_url, exchange_code, is_gmail_configured
-from app.services.connectors.imap import friendly_imap_error, normalize_imap_password, resolve_mail_hosts
+from app.services.connectors.imap import friendly_imap_error, normalize_imap_password, resolve_mail_hosts_smart
 
 log = logging.getLogger("mailbook.api.accounts")
 router = APIRouter(tags=["accounts"])
@@ -39,12 +39,12 @@ async def list_accounts(user: CurrentUser, svc: Svc) -> list[dict[str, Any]]:
 @router.post("/accounts/imap")
 async def connect_imap(body: ImapConnectRequest, user: CurrentUser, svc: Svc) -> dict[str, Any]:
     data = body.model_dump()
-    imap_host, _ = resolve_mail_hosts(body.email_address, body.imap_host, body.smtp_host)
+    imap_host, _ = await resolve_mail_hosts_smart(body.email_address, body.imap_host, body.smtp_host)
     data["password"] = normalize_imap_password(imap_host, body.password)
     try:
         acc = await svc.inbox.connect_imap(user, data)
     except Exception as exc:
-        raise HTTPException(status_code=400, detail=friendly_imap_error(imap_host, data["password"], exc)) from exc
+        raise HTTPException(status_code=400, detail=friendly_imap_error(imap_host, data["password"], exc, body.email_address)) from exc
     return {"account": acc}
 
 

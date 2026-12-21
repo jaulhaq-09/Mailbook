@@ -630,6 +630,18 @@ html, body, #root { height: 100%; margin: 0; background: var(--bg); color: var(-
   position: relative;
 }
 .auth-card { border-radius: 18px; }
+.connect-modal-card { max-width: 470px; }
+.provider-tabs {
+  display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; padding: 4px;
+  background: var(--surface-2); border: 1px solid var(--line); border-radius: var(--radius-sm);
+}
+.provider-tabs button {
+  border: none; background: none; color: var(--muted); font: inherit; font-size: 0.82rem; font-weight: 600;
+  padding: 7px 6px; border-radius: 6px; cursor: pointer; transition: all 0.14s ease;
+}
+.provider-tabs button.active {
+  background: var(--surface); color: var(--text); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
+}
 .auth-close { position: absolute; top: 14px; right: 16px; }
 .auth-header { padding: 28px 26px 8px; text-align: center; }
 .auth-logo { margin: 0 auto 12px; width: 42px; height: 42px; border-radius: 12px; }

@@ -20,7 +20,7 @@ from app.services.connectors.imap import (
     fetch_imap_messages,
     imap_archive,
     imap_mark_read,
-    resolve_mail_hosts,
+    resolve_mail_hosts_smart,
     send_imap_reply,
     test_imap_connection,
 )
@@ -95,7 +95,7 @@ class InboxService:
             return [a.to_dict() for a in rows]
 
     async def connect_imap(self, user: User, payload: dict[str, Any], backfill: bool = True) -> dict[str, Any]:
-        imap_host, smtp_host = resolve_mail_hosts(
+        imap_host, smtp_host = await resolve_mail_hosts_smart(
             payload["email_address"], payload.get("imap_host"), payload.get("smtp_host")
         )
         full_creds = {
