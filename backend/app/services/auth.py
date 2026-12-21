@@ -9,6 +9,7 @@ from typing import Any
 from sqlalchemy import delete, select
 
 from app.db import Database, User, UserSession, VipRule
+from app.services.security import hash_password, verify_password
 
 SESSION_DAYS = 30
 
@@ -20,6 +21,69 @@ def utcnow() -> datetime:
 class AuthService:
     def __init__(self, db: Database) -> None:
         self.db = db
+
+    async def register_user(self, email: str, password: str, name: str) -> tuple[User, str]:
+        """Register a new MailBook account stored in DB with scrypt password hashing."""
+        clean_email = email.strip().lower()
+        if not clean_email or "@" not in clean_email:
+            raise ValueError("Please enter a valid email address.")
+        if len(password) < 6:
+            raise ValueError("Password must be at least 6 characters.")
+
+        async with self.db.sessionmaker() as session:
+            existing = (await session.execute(select(User).where(User.email == clean_email))).scalar_one_or_none()
+            if existing is not None:
+                raise ValueError("An account with this email already exists. Please log in instead.")
+
+            user = User(
+                email=clean_email,
+                name=name.strip() or clean_email.split("@")[0],
+                password_hash=hash_password(password),
+                auth_provider="password",
+            )
+            session.add(user)
+            await session.flush()
+
+            token = secrets.token_urlsafe(32)
+            session.add(
+                UserSession(
+                    token=token,
+                    user_id=user.id,
+                    expires_at=utcnow() + timedelta(days=SESSION_DAYS),
+                )
+            )
+            await session.commit()
+            await session.refresh(user)
+            return user, token
+
+    async def login_user(self, email: str, password: str) -> tuple[User, str]:
+        """Authenticate an existing MailBook account with email & password."""
+        clean_email = email.strip().lower()
+        if not clean_email or "@" not in clean_email:
+            raise ValueError("Please enter a valid email address.")
+
+        async with self.db.sessionmaker() as session:
+            user = (await session.execute(select(User).where(User.email == clean_email))).scalar_one_or_none()
+            if user is None:
+                raise ValueError("No MailBook account found for this email. Switch to Sign up to create one.")
+            if user.password_hash == "!external_auth":
+                raise ValueError(
+                    "This account uses Google Sign-In or direct IMAP. Click 'Continue with Google' below to sign in."
+                )
+            if not verify_password(password, user.password_hash):
+                raise ValueError("Incorrect password. Please try again.")
+
+            token = secrets.token_urlsafe(32)
+            session.add(
+                UserSession(
+                    token=token,
+                    user_id=user.id,
+                    expires_at=utcnow() + timedelta(days=SESSION_DAYS),
+                )
+            )
+            await session.commit()
+            await session.refresh(user)
+            return user, token
 
     async def get_or_create_email_user(
         self, email: str, name: str = "", auth_provider: str = "imap"

@@ -70,7 +70,11 @@ const json = (body: unknown, method = 'POST'): RequestInit => ({
 export const api = {
   health: () => request<HealthStatus>('/health'),
 
-  // 1-Step Email Auth & Profile
+  // Account Registration / Login & 1-Step Email Auth
+  register: (payload: { name: string; email: string; password: string }) =>
+    request<AuthResponse>('/auth/register', json(payload)),
+  login: (payload: { email: string; password: string }) =>
+    request<AuthResponse>('/auth/login', json(payload)),
   emailLogin: (payload: {
     email_address: string
     password: string

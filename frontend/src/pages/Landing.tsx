@@ -22,7 +22,7 @@ export function Landing({ onLogin, onArchive }: Props) {
             </p>
             <div className="hero-cta">
               <button type="button" className="btn primary big" onClick={onLogin}>
-                Sign in with Your Email
+                Get Started &mdash; Free
               </button>
               <button type="button" className="btn big" onClick={onArchive}>
                 Drop .mbox / .eml File

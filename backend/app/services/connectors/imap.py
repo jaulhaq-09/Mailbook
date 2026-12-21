@@ -36,6 +36,40 @@ def resolve_mail_hosts(email_address: str, imap_host: str | None = None, smtp_ho
     return resolved_imap, resolved_smtp
 
 
+def normalize_imap_password(imap_host: str, password: str) -> str:
+    """Strip copy-pasted spaces from 16-character Gmail App Passwords."""
+    stripped = password.replace(" ", "")
+    if "gmail" in imap_host.lower() and len(stripped) == 16 and " " in password:
+        return stripped
+    return password
+
+
+def friendly_imap_error(imap_host: str, password: str, exc: Exception) -> str:
+    """Convert raw imaplib byte errors into clear human-readable guidance."""
+    raw = str(exc).replace("b'", "").replace("'", "")
+    low = raw.lower()
+    if any(tok in low for tok in ("authenticationfailed", "invalid credentials", "login failed", "authenticate")):
+        if "gmail" in imap_host.lower():
+            if len(password.replace(" ", "")) != 16:
+                return (
+                    "Gmail does not allow your regular Google password here. "
+                    "Click 'Continue with Google' above, or enter a 16-character Google App Password."
+                )
+            return (
+                "Incorrect Gmail address or App Password. Double-check your 16-character App Password, "
+                "or click 'Continue with Google' above."
+            )
+        if any(d in imap_host.lower() for d in ("office365", "outlook", "yahoo")):
+            return (
+                f"Incorrect email or password for {imap_host}. If 2-Step Verification is enabled, "
+                "create an App Password in your account security settings."
+            )
+        return "Incorrect email address or password. Please verify your credentials and try again."
+    if any(tok in low for tok in ("getaddrinfo", "timed out", "connection refused", "unreachable", "errno")):
+        return f"Could not connect to mail server ({imap_host}). Please check the domain or Custom Server settings."
+    return f"Could not sign in via {imap_host}: {raw}"
+
+
 def _fetch_folder_uids(conn: imaplib.IMAP4_SSL, folder: str, limit: int, offset: int, direction: str) -> tuple[list[ParsedEmail], int]:
     status, _ = conn.select(folder, readonly=True)
     if status != "OK":

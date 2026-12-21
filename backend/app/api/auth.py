@@ -12,10 +12,17 @@ from app.api.deps import CurrentUser, Svc
 from app.schemas import (
     EmailLoginRequest,
     OAuthExchangeRequest,
+    PasswordLoginRequest,
     ProfilePatchRequest,
+    RegisterRequest,
     VipRuleCreateRequest,
 )
-from app.services.connectors.imap import resolve_mail_hosts, test_imap_connection
+from app.services.connectors.imap import (
+    friendly_imap_error,
+    normalize_imap_password,
+    resolve_mail_hosts,
+    test_imap_connection,
+)
 
 router = APIRouter(tags=["auth"])
 
@@ -32,6 +39,26 @@ def register_oauth_handoff(token: str) -> str:
     return code
 
 
+@router.post("/auth/register")
+async def register(body: RegisterRequest, svc: Svc) -> dict[str, Any]:
+    """Create a MailBook user account stored in the database, ready to connect email inboxes."""
+    try:
+        user, token = await svc.auth.register_user(body.email, body.password, body.name)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"user": user.to_dict(), "token": token}
+
+
+@router.post("/auth/login")
+async def login(body: PasswordLoginRequest, svc: Svc) -> dict[str, Any]:
+    """Sign into an existing MailBook account stored in the database."""
+    try:
+        user, token = await svc.auth.login_user(body.email, body.password)
+    except ValueError as exc:
+        raise HTTPException(status_code=401, detail=str(exc)) from exc
+    return {"user": user.to_dict(), "token": token}
+
+
 @router.post("/auth/email-login")
 async def email_login(body: EmailLoginRequest, svc: Svc) -> dict[str, Any]:
     """One-step verified login using real email + password/App Password (IMAP/SMTP) and immediate initial sync."""
@@ -40,9 +67,10 @@ async def email_login(body: EmailLoginRequest, svc: Svc) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail="Please enter a valid email address.")
 
     imap_host, smtp_host = resolve_mail_hosts(clean_email, body.imap_host, body.smtp_host)
+    clean_password = normalize_imap_password(imap_host, body.password)
     creds = {
         "email_address": clean_email,
-        "password": body.password,
+        "password": clean_password,
         "imap_host": imap_host,
         "imap_port": body.imap_port,
         "smtp_host": smtp_host,
@@ -53,12 +81,10 @@ async def email_login(body: EmailLoginRequest, svc: Svc) -> dict[str, Any]:
     try:
         await test_imap_connection(creds)
     except Exception as exc:
-        hint = (
-            " For Gmail/Outlook/Yahoo with 2FA enabled, generate an App Password in your account security settings."
-            if any(d in imap_host for d in ("gmail", "office365", "yahoo"))
-            else ""
-        )
-        raise HTTPException(status_code=401, detail=f"Email login failed ({imap_host}): {exc}.{hint}") from exc
+        raise HTTPException(
+            status_code=401,
+            detail=friendly_imap_error(imap_host, clean_password, exc),
+        ) from exc
 
     user, token = await svc.auth.get_or_create_email_user(
         clean_email, name=body.display_name or clean_email.split("@")[0], auth_provider="imap"

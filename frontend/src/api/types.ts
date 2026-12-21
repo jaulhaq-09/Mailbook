@@ -5,7 +5,7 @@ export interface User {
   id: string
   email: string
   name: string
-  auth_provider: 'google' | 'imap' | 'archive'
+  auth_provider: 'password' | 'google' | 'imap' | 'archive'
   strict_local_privacy: boolean
   digest_hour: number
   created_at?: string

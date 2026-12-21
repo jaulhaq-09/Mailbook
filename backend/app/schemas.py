@@ -10,6 +10,17 @@ Bucket = Literal["urgent", "people", "documents", "updates", "noise"]
 RuleType = Literal["always_urgent", "always_mute"]
 
 
+class RegisterRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    email: str = Field(min_length=3, max_length=255)
+    password: str = Field(min_length=6, max_length=255)
+
+
+class PasswordLoginRequest(BaseModel):
+    email: str = Field(min_length=3, max_length=255)
+    password: str = Field(min_length=1, max_length=255)
+
+
 class EmailLoginRequest(BaseModel):
     email_address: str = Field(min_length=3, max_length=255)
     password: str = Field(min_length=1, max_length=255)

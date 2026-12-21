@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import { api } from '../api/client'
 import type { LoginTab } from '../hooks/useAuth'
 
@@ -7,25 +7,9 @@ interface Props {
   initialTab: LoginTab
   externalError?: string | null
   onClose: () => void
-  onEmailLogin: (payload: {
-    email_address: string
-    password: string
-    imap_host?: string
-    imap_port?: number
-  }) => Promise<void>
+  onRegister: (payload: { name: string; email: string; password: string }) => Promise<void>
+  onLogin: (payload: { email: string; password: string }) => Promise<void>
   onArchiveLogin: (file: File, emailAddress?: string) => Promise<void>
-}
-
-const DOMAIN_HINTS: Record<string, string> = {
-  'gmail.com': 'imap.gmail.com',
-  'googlemail.com': 'imap.gmail.com',
-  'outlook.com': 'outlook.office365.com',
-  'hotmail.com': 'outlook.office365.com',
-  'live.com': 'outlook.office365.com',
-  'yahoo.com': 'imap.mail.yahoo.com',
-  'zoho.com': 'imap.zoho.com',
-  'zohomail.in': 'imap.zoho.in',
-  'icloud.com': 'imap.mail.me.com',
 }
 
 export function AuthModal({
@@ -33,15 +17,15 @@ export function AuthModal({
   initialTab,
   externalError,
   onClose,
-  onEmailLogin,
+  onRegister,
+  onLogin,
   onArchiveLogin,
 }: Props) {
   const [tab, setTab] = useState<LoginTab>(initialTab)
+  const [name, setName] = useState('')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
-  const [customHost, setCustomHost] = useState('')
-  const [imapPort, setImapPort] = useState(993)
-  const [showServer, setShowServer] = useState(false)
+  const [showPass, setShowPass] = useState(false)
 
   const [archiveEmail, setArchiveEmail] = useState('')
   const [busy, setBusy] = useState(false)
@@ -54,27 +38,20 @@ export function AuthModal({
     }
   }, [open, initialTab, externalError])
 
-  const detectedHost = useMemo(() => {
-    const domain = email.trim().toLowerCase().split('@')[1]
-    if (!domain) return ''
-    return DOMAIN_HINTS[domain] || `imap.${domain}`
-  }, [email])
-
   if (!open) return null
 
-  const handleImapSubmit = async (e: FormEvent) => {
+  const handleSubmit = async (e: FormEvent) => {
     e.preventDefault()
     setError(null)
     setBusy(true)
     try {
-      await onEmailLogin({
-        email_address: email,
-        password,
-        imap_host: customHost.trim() || undefined,
-        imap_port: Number(imapPort),
-      })
+      if (tab === 'signup') {
+        await onRegister({ name, email, password })
+      } else {
+        await onLogin({ email, password })
+      }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Email sign-in failed')
+      setError(err instanceof Error ? err.message : 'Authentication failed')
     } finally {
       setBusy(false)
     }
@@ -87,7 +64,7 @@ export function AuthModal({
       const res = await api.gmailLoginUrl()
       window.location.href = res.url
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Google OAuth not configured')
+      setError(err instanceof Error ? err.message : 'Google sign-in is not configured on this server.')
       setBusy(false)
     }
   }
@@ -105,144 +82,165 @@ export function AuthModal({
 
   return (
     <div className="modal-overlay" onClick={onClose}>
-      <div className="modal-card" onClick={(e) => e.stopPropagation()}>
-        <div className="modal-head">
-          <div>
-            <strong>Sign in to MailBook</strong>
-            <span className="modal-sub">Connect your email directly — no separate password needed</span>
+      <div className="modal-card auth-card" onClick={(e) => e.stopPropagation()}>
+        <button type="button" className="icon-close auth-close" onClick={onClose} aria-label="Close">
+          &times;
+        </button>
+
+        <div className="auth-header">
+          <div className="logo auth-logo">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2.2">
+              <rect x="3" y="5" width="18" height="14" rx="2" />
+              <path d="m3 7 9 6 9-6" />
+            </svg>
           </div>
-          <button type="button" className="icon-close" onClick={onClose} aria-label="Close">
-            &times;
-          </button>
+          <h2>
+            {tab === 'archive'
+              ? 'Open Mail Archive'
+              : tab === 'signup'
+                ? 'Create your MailBook account'
+                : 'Sign in to MailBook'}
+          </h2>
+          <p>
+            {tab === 'archive'
+              ? 'Analyze a Gmail Takeout .mbox, .eml, or .zip offline'
+              : 'Track your emails, deadlines & clean clutter in one workspace'}
+          </p>
         </div>
 
-        <div className="modal-tabs-bar">
-          <button
-            type="button"
-            className={tab === 'imap' ? 'active' : ''}
-            onClick={() => {
-              setTab('imap')
-              setError(null)
-            }}
-          >
-            Email &amp; Password
-          </button>
-          <button
-            type="button"
-            className={tab === 'google' ? 'active' : ''}
-            onClick={() => {
-              setTab('google')
-              setError(null)
-            }}
-          >
-            Google OAuth
-          </button>
-          <button
-            type="button"
-            className={tab === 'archive' ? 'active' : ''}
-            onClick={() => {
-              setTab('archive')
-              setError(null)
-            }}
-          >
-            .mbox / .eml File
-          </button>
-        </div>
-
-        <div className="modal-body">
+        <div className="modal-body auth-body">
           {error && <div className="alert error in-modal">{error}</div>}
 
-          {tab === 'imap' && (
-            <form className="stack-form" onSubmit={handleImapSubmit}>
-              <div className="field">
-                <label htmlFor="mb-email">Your Email Address</label>
-                <input
-                  id="mb-email"
-                  type="email"
-                  required
-                  autoComplete="email"
-                  placeholder="you@gmail.com or name@company.com"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                />
-                {detectedHost && (
-                  <span className="detected-host">
-                    Server: <strong>{customHost || detectedHost}</strong>{' '}
-                    <button type="button" className="link-btn" onClick={() => setShowServer(!showServer)}>
-                      {showServer ? 'Hide' : 'Change'}
-                    </button>
-                  </span>
-                )}
+          {tab !== 'archive' ? (
+            <>
+              <div className="auth-seg-toggle">
+                <button
+                  type="button"
+                  className={tab === 'login' ? 'active' : ''}
+                  onClick={() => {
+                    setTab('login')
+                    setError(null)
+                  }}
+                >
+                  Log in
+                </button>
+                <button
+                  type="button"
+                  className={tab === 'signup' ? 'active' : ''}
+                  onClick={() => {
+                    setTab('signup')
+                    setError(null)
+                  }}
+                >
+                  Sign up
+                </button>
               </div>
 
-              <div className="field">
-                <label htmlFor="mb-pass">App Password / Email Password</label>
-                <input
-                  id="mb-pass"
-                  type="password"
-                  required
-                  autoComplete="current-password"
-                  placeholder="16-character App Password (recommended)"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                />
-                <span className="hint-sm">
-                  For Gmail/Outlook with 2-Step Verification, create a quick App Password in Security settings.
-                </span>
-              </div>
-
-              {showServer && (
-                <div className="row-2">
+              <form className="stack-form" onSubmit={handleSubmit}>
+                {tab === 'signup' && (
                   <div className="field">
-                    <label htmlFor="mb-host">IMAP Server</label>
+                    <label htmlFor="mb-name">Full Name</label>
                     <input
-                      id="mb-host"
+                      id="mb-name"
                       type="text"
-                      placeholder={detectedHost || 'imap.yourdomain.com'}
-                      value={customHost}
-                      onChange={(e) => setCustomHost(e.target.value)}
+                      required
+                      autoComplete="name"
+                      placeholder="e.g. Jaul Haq"
+                      value={name}
+                      onChange={(e) => setName(e.target.value)}
                     />
                   </div>
-                  <div className="field">
-                    <label htmlFor="mb-port">Port</label>
+                )}
+
+                <div className="field">
+                  <label htmlFor="mb-email">Email Address</label>
+                  <input
+                    id="mb-email"
+                    type="email"
+                    required
+                    autoComplete="email"
+                    placeholder="you@example.com"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                  />
+                </div>
+
+                <div className="field">
+                  <label htmlFor="mb-pass">Password</label>
+                  <div className="pass-input-wrap">
                     <input
-                      id="mb-port"
-                      type="number"
-                      value={imapPort}
-                      onChange={(e) => setImapPort(Number(e.target.value))}
+                      id="mb-pass"
+                      type={showPass ? 'text' : 'password'}
+                      required
+                      minLength={tab === 'signup' ? 6 : 1}
+                      autoComplete={tab === 'signup' ? 'new-password' : 'current-password'}
+                      placeholder={tab === 'signup' ? 'At least 6 characters' : 'Enter your password'}
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
                     />
+                    <button
+                      type="button"
+                      className="pass-eye-btn"
+                      onClick={() => setShowPass((p) => !p)}
+                      aria-label={showPass ? 'Hide password' : 'Show password'}
+                    >
+                      {showPass ? 'Hide' : 'Show'}
+                    </button>
                   </div>
                 </div>
-              )}
 
-              <button type="submit" className="btn primary full" disabled={busy}>
-                {busy ? 'Verifying & Syncing Inbox...' : 'Sign In & Track Emails'}
+                <button type="submit" className="btn primary full" disabled={busy}>
+                  {busy
+                    ? tab === 'signup'
+                      ? 'Creating account...'
+                      : 'Signing in...'
+                    : tab === 'signup'
+                      ? 'Create Account'
+                      : 'Log in'}
+                </button>
+              </form>
+
+              <div className="auth-divider">
+                <span>or</span>
+              </div>
+
+              <button type="button" className="google-auth-btn" onClick={handleGoogleClick} disabled={busy}>
+                <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+                  <path
+                    fill="#4285F4"
+                    d="M23.52 12.27c0-.85-.08-1.68-.22-2.48H12v4.69h6.46a5.52 5.52 0 0 1-2.39 3.62v3.01h3.87c2.26-2.08 3.58-5.15 3.58-8.84z"
+                  />
+                  <path
+                    fill="#34A853"
+                    d="M12 24c3.24 0 5.95-1.07 7.94-2.9l-3.87-3.01c-1.07.72-2.45 1.15-4.07 1.15-3.13 0-5.78-2.11-6.73-4.96H1.27v3.11A12 12 0 0 0 12 24z"
+                  />
+                  <path
+                    fill="#FBBC05"
+                    d="M5.27 14.28A7.2 7.2 0 0 1 4.9 12c0-.79.14-1.56.37-2.28V6.61H1.27A12 12 0 0 0 0 12c0 1.94.46 3.77 1.27 5.39l4-3.11z"
+                  />
+                  <path
+                    fill="#EA4335"
+                    d="M12 4.76c1.76 0 3.34.61 4.59 1.8l3.44-3.44C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.27 6.61l4 3.11C6.22 6.87 8.87 4.76 12 4.76z"
+                  />
+                </svg>
+                Continue with Google
               </button>
-            </form>
-          )}
 
-          {tab === 'google' && (
+              <div className="auth-footer">
+                <button
+                  type="button"
+                  className="link-btn subtle-link"
+                  onClick={() => {
+                    setTab('archive')
+                    setError(null)
+                  }}
+                >
+                  Have a .mbox or .eml export? Open offline &rarr;
+                </button>
+              </div>
+            </>
+          ) : (
             <div className="stack-form">
-              <p className="muted" style={{ margin: 0, fontSize: '0.9rem', lineHeight: 1.5 }}>
-                Authenticate securely with Google to track your Gmail inbox, scan PDF attachments, block spy pixels,
-                and clean promos in one click.
-              </p>
-              <button type="button" className="btn primary full" onClick={handleGoogleClick} disabled={busy}>
-                {busy ? 'Redirecting to Google...' : 'Continue with Google (Gmail)'}
-              </button>
-              <p className="hint-sm">
-                Self-hosting without Google Cloud OAuth keys? Switch to the <strong>Email &amp; Password</strong> tab and
-                sign in using a Gmail App Password.
-              </p>
-            </div>
-          )}
-
-          {tab === 'archive' && (
-            <div className="stack-form">
-              <p className="muted" style={{ margin: 0, fontSize: '0.9rem', lineHeight: 1.5 }}>
-                Want zero credentials stored? Drop a Google Takeout <code>.mbox</code>, <code>.eml</code>, or{' '}
-                <code>.zip</code> export—just like Chatbook.
-              </p>
               <div className="field">
                 <label htmlFor="arch-email">Optional Label / Email</label>
                 <input
@@ -266,6 +264,18 @@ export function AuthModal({
                   }}
                 />
               </label>
+              <div className="auth-footer">
+                <button
+                  type="button"
+                  className="link-btn subtle-link"
+                  onClick={() => {
+                    setTab('login')
+                    setError(null)
+                  }}
+                >
+                  &larr; Back to Log in / Sign up
+                </button>
+              </div>
             </div>
           )}
         </div>

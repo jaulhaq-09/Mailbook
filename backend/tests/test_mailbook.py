@@ -289,3 +289,85 @@ def test_false_deadlines_paid_promos_and_safe_cleaner(client: TestClient) -> Non
         tasks = client.get("/api/v1/tasks", headers=headers).json()
         assert not any("Students Achievements" in t["title"] for t in tasks)
         assert any("Assignment 1" in t["title"] for t in tasks)
+
+
+def test_friendly_imap_login_errors_and_app_password_spaces(client: TestClient) -> None:
+    with patch(
+        "app.api.auth.test_imap_connection",
+        new=AsyncMock(side_effect=Exception("b'[AUTHENTICATIONFAILED] Invalid credentials (Failure)'")),
+    ):
+        res = client.post(
+            "/api/v1/auth/email-login",
+            json={"email_address": "user@gmail.com", "password": "mypassword"},
+        )
+        assert res.status_code == 401
+        detail = res.json()["detail"]
+        assert "b'[" not in detail
+        assert "AUTHENTICATIONFAILED" not in detail
+        assert "Continue with Google" in detail or "16-character" in detail
+
+    # Copy-pasted 16-char Gmail App Password with spaces should be stripped automatically
+    captured: list[str] = []
+
+    async def _capture(creds):
+        captured.append(creds["password"])
+
+    with (
+        patch("app.api.auth.test_imap_connection", new=_capture),
+        patch("app.services.inbox.test_imap_connection", new=AsyncMock(return_value=None)),
+        patch("app.services.inbox.fetch_imap_messages", new=AsyncMock(return_value=([], 0))),
+    ):
+        ok = client.post(
+            "/api/v1/auth/email-login",
+            json={"email_address": "user@gmail.com", "password": "abcd efgh ijkl mnop"},
+        )
+        assert ok.status_code == 200
+        assert captured == ["abcdefghijklmnop"]
+
+
+def test_account_register_login_and_then_connect_mailbox(client: TestClient) -> None:
+    # 1. Register a MailBook account stored in DB
+    reg = client.post(
+        "/api/v1/auth/register",
+        json={"name": "Jaul Haq", "email": "jaul.app@example.com", "password": "secret-password-123"},
+    )
+    assert reg.status_code == 200, reg.text
+    assert reg.json()["user"]["email"] == "jaul.app@example.com"
+    assert reg.json()["user"]["auth_provider"] == "password"
+
+    # Duplicate signup returns 400
+    dup = client.post(
+        "/api/v1/auth/register",
+        json={"name": "Jaul", "email": "jaul.app@example.com", "password": "another-password"},
+    )
+    assert dup.status_code == 400
+
+    # Wrong password returns 401
+    bad = client.post(
+        "/api/v1/auth/login",
+        json={"email": "jaul.app@example.com", "password": "wrong-password"},
+    )
+    assert bad.status_code == 401
+
+    # Valid login succeeds with 0 initial connected mailboxes
+    login = client.post(
+        "/api/v1/auth/login",
+        json={"email": "jaul.app@example.com", "password": "secret-password-123"},
+    )
+    assert login.status_code == 200
+    headers = {"Authorization": f"Bearer {login.json()['token']}"}
+    assert client.get("/api/v1/accounts", headers=headers).json() == []
+
+    # 2. User connects the email they want to track inside the app
+    with (
+        patch("app.services.inbox.test_imap_connection", new=AsyncMock(return_value=None)),
+        patch("app.services.inbox.fetch_imap_messages", new=AsyncMock(return_value=([], 0))),
+    ):
+        acc = client.post(
+            "/api/v1/accounts/imap",
+            json={"email_address": "tracked@outlook.com", "password": "mailbox-app-password"},
+            headers=headers,
+        )
+        assert acc.status_code == 200, acc.text
+        assert acc.json()["account"]["email_address"] == "tracked@outlook.com"
+        assert len(client.get("/api/v1/accounts", headers=headers).json()) == 1

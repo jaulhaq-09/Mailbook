@@ -32,7 +32,7 @@ export default function App() {
           setNav('overview')
         }}
         onTheme={cycleTheme}
-        onOpenLogin={() => auth.openLogin('imap')}
+        onOpenLogin={() => auth.openLogin('login')}
         onLogout={() => void auth.logout()}
         onTogglePrivacy={(v) => void auth.toggleStrictPrivacy(v)}
         onOpenSettings={() => setNav('settings')}
@@ -49,7 +49,7 @@ export default function App() {
         />
       ) : (
         <Landing
-          onLogin={() => auth.openLogin('imap')}
+          onLogin={() => auth.openLogin('signup')}
           onArchive={() => auth.openLogin('archive')}
         />
       )}
@@ -59,7 +59,8 @@ export default function App() {
         initialTab={auth.modalTab}
         externalError={auth.oauthError}
         onClose={auth.closeModal}
-        onEmailLogin={auth.loginWithEmail}
+        onRegister={auth.registerAccount}
+        onLogin={auth.loginAccount}
         onArchiveLogin={auth.loginWithArchive}
       />
     </div>

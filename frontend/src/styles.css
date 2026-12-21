@@ -626,21 +626,88 @@ html, body, #root { height: 100%; margin: 0; background: var(--bg); color: var(-
 }
 .modal-card {
   background: var(--surface); border: 1px solid var(--line-strong); border-radius: var(--radius);
-  width: 100%; max-width: 455px; box-shadow: var(--shadow); overflow: hidden; animation: fadeSlideUp 0.2s ease-out;
+  width: 100%; max-width: 430px; box-shadow: var(--shadow); overflow: hidden; animation: fadeSlideUp 0.2s ease-out;
+  position: relative;
 }
+.auth-card { border-radius: 18px; }
+.auth-close { position: absolute; top: 14px; right: 16px; }
+.auth-header { padding: 28px 26px 8px; text-align: center; }
+.auth-logo { margin: 0 auto 12px; width: 42px; height: 42px; border-radius: 12px; }
+.auth-header h2 { margin: 0 0 6px; font-size: 1.32rem; letter-spacing: -0.02em; }
+.auth-header p { margin: 0; font-size: 0.86rem; color: var(--muted); }
+.auth-body { padding: 14px 26px 24px; }
+
+.auth-seg-toggle {
+  display: grid; grid-template-columns: repeat(2, 1fr); gap: 4px; padding: 4px;
+  background: var(--surface-2); border: 1px solid var(--line); border-radius: var(--radius-sm);
+}
+.auth-seg-toggle button {
+  border: none; background: none; color: var(--muted); font: inherit; font-size: 0.85rem; font-weight: 600;
+  padding: 7px 10px; border-radius: 6px; cursor: pointer; transition: all 0.14s ease;
+}
+.auth-seg-toggle button.active {
+  background: var(--surface); color: var(--text); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
+}
+
+/* Onboarding Connect Email */
+.onboard-wrap { max-width: 1020px; margin: 12px auto 0; }
+.onboard-hero { text-align: center; max-width: 680px; margin: 0 auto 28px; }
+.onboard-hero h1 { margin: 12px 0 8px; font-size: 1.85rem; letter-spacing: -0.025em; }
+.onboard-hero p { margin: 0; color: var(--muted); line-height: 1.6; }
+.onboard-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; align-items: stretch; }
+.onboard-card {
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius);
+  padding: 22px; display: flex; flex-direction: column; gap: 10px;
+}
+.onboard-card.featured { border-color: var(--accent); box-shadow: var(--shadow); }
+.onboard-card h3 { margin: 0; font-size: 1.08rem; }
+.onboard-card p { margin: 0; font-size: 0.88rem; line-height: 1.5; }
+.onboard-tag {
+  align-self: flex-start; font-size: 0.72rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em;
+  padding: 3px 9px; border-radius: 999px; background: var(--accent-soft); color: var(--accent);
+}
+.onboard-tag.secondary { background: var(--surface-2); color: var(--muted); }
+.hint-box {
+  margin-top: 8px; padding: 10px 12px; border-radius: var(--radius-sm); background: var(--surface-2);
+  border: 1px solid var(--line); font-size: 0.79rem; color: var(--muted); line-height: 1.5;
+}
+
+.google-auth-btn {
+  width: 100%; display: inline-flex; align-items: center; justify-content: center; gap: 10px;
+  padding: 11px 16px; border-radius: var(--radius-sm); border: 1px solid var(--line-strong);
+  background: #ffffff; color: #0f172a; font: inherit; font-size: 0.93rem; font-weight: 600;
+  cursor: pointer; transition: transform 0.14s ease, box-shadow 0.14s ease, background 0.14s ease;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08);
+}
+.google-auth-btn:hover:not(:disabled) {
+  background: #f8fafc; transform: translateY(-1px); box-shadow: 0 4px 12px rgba(15, 23, 42, 0.14);
+}
+.google-auth-btn:disabled { opacity: 0.6; cursor: not-allowed; }
+
+.auth-divider {
+  display: flex; align-items: center; gap: 12px; color: var(--muted);
+  font-size: 0.76rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em;
+  margin: 2px 0;
+}
+.auth-divider::before, .auth-divider::after { content: ''; flex: 1; height: 1px; background: var(--line); }
+
+.field-label-row { display: flex; justify-content: space-between; align-items: center; }
+.pass-input-wrap { position: relative; display: flex; align-items: center; }
+.pass-input-wrap input { width: 100%; padding-right: 54px; }
+.pass-eye-btn {
+  position: absolute; right: 8px; border: none; background: transparent; color: var(--muted);
+  font: inherit; font-size: 0.76rem; font-weight: 600; cursor: pointer; padding: 4px 6px;
+}
+.pass-eye-btn:hover { color: var(--text); }
+.auth-email-btn { padding: 10px 14px; font-size: 0.9rem; border: 1px solid var(--line); }
+.auth-footer { text-align: center; padding-top: 6px; }
+.subtle-link { font-size: 0.78rem; text-decoration: none; color: var(--muted); font-weight: 500; }
+.subtle-link:hover { color: var(--accent); text-decoration: underline; }
+
 .modal-head { display: flex; justify-content: space-between; align-items: flex-start; padding: 16px 20px; border-bottom: 1px solid var(--line); }
 .modal-head strong { display: block; font-size: 1.05rem; }
 .modal-sub { font-size: 0.82rem; color: var(--muted); }
 .icon-close { border: none; background: none; color: var(--muted); font-size: 1.4rem; cursor: pointer; line-height: 1; }
-.modal-tabs-bar {
-  display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; padding: 8px 16px 0;
-  border-bottom: 1px solid var(--line); background: var(--surface-2);
-}
-.modal-tabs-bar button {
-  border: none; background: none; color: var(--muted); font: inherit; font-weight: 600; font-size: 0.82rem;
-  padding: 9px 6px; border-bottom: 2px solid transparent; cursor: pointer;
-}
-.modal-tabs-bar button.active { color: var(--accent); border-bottom-color: var(--accent); }
 .modal-body { padding: 20px 22px 24px; display: flex; flex-direction: column; gap: 14px; }
 .field { display: flex; flex-direction: column; gap: 5px; }
 .field label { font-size: 0.82rem; font-weight: 600; color: var(--muted); }
@@ -657,7 +724,7 @@ html, body, #root { height: 100%; margin: 0; background: var(--bg); color: var(-
 }
 
 @media (max-width: 920px) {
-  .hero, .overview-cols, .inbox-split, .connect-grid, .ask-prompts-grid, .steps-grid, .feat-grid, .metrics, .kpi-grid {
+  .hero, .overview-cols, .inbox-split, .connect-grid, .ask-prompts-grid, .onboard-grid, .steps-grid, .feat-grid, .metrics, .kpi-grid {
     grid-template-columns: 1fr;
   }
   .ws-shell { grid-template-columns: 1fr; }

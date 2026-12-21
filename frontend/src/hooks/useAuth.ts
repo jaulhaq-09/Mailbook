@@ -2,27 +2,27 @@ import { useCallback, useEffect, useState } from 'react'
 import { api, getAuthToken, setAuthToken } from '../api/client'
 import type { User } from '../api/types'
 
-export type LoginTab = 'imap' | 'google' | 'archive'
+export type LoginTab = 'login' | 'signup' | 'archive'
 
 export function useAuth() {
   const [user, setUser] = useState<User | null>(null)
   const [loading, setLoading] = useState(true)
   const [modalOpen, setModalOpen] = useState(false)
-  const [modalTab, setModalTab] = useState<LoginTab>('imap')
+  const [modalTab, setModalTab] = useState<LoginTab>('login')
   const [oauthError, setOauthError] = useState<string | null>(null)
 
   useEffect(() => {
-    // Check if returning from 1-step Google OAuth redirect (#/?oauth_code=...)
     const hash = window.location.hash
     const qIdx = hash.indexOf('?')
     if (qIdx !== -1) {
       const params = new URLSearchParams(hash.slice(qIdx + 1))
       const oauthCode = params.get('oauth_code')
       const gmailErr = params.get('gmail_error')
+      const gmailConnected = params.get('gmail_connected')
       window.history.replaceState(null, '', '#/')
       if (gmailErr) {
         setOauthError(gmailErr)
-        setModalTab('google')
+        setModalTab('login')
         setModalOpen(true)
         setLoading(false)
         return
@@ -41,6 +41,9 @@ export function useAuth() {
           .finally(() => setLoading(false))
         return
       }
+      if (gmailConnected) {
+        // Proceed below to fetch authenticated user with newly attached Gmail mailbox
+      }
     }
 
     const token = getAuthToken()
@@ -58,7 +61,7 @@ export function useAuth() {
       .finally(() => setLoading(false))
   }, [])
 
-  const openLogin = useCallback((tab: LoginTab = 'imap') => {
+  const openLogin = useCallback((tab: LoginTab = 'login') => {
     setOauthError(null)
     setModalTab(tab)
     setModalOpen(true)
@@ -66,15 +69,22 @@ export function useAuth() {
 
   const closeModal = useCallback(() => setModalOpen(false), [])
 
-  const loginWithEmail = useCallback(
-    async (payload: { email_address: string; password: string; imap_host?: string; imap_port?: number }) => {
-      const res = await api.emailLogin(payload)
+  const registerAccount = useCallback(
+    async (payload: { name: string; email: string; password: string }) => {
+      const res = await api.register(payload)
       setAuthToken(res.token)
       setUser(res.user)
       setModalOpen(false)
     },
     []
   )
+
+  const loginAccount = useCallback(async (payload: { email: string; password: string }) => {
+    const res = await api.login(payload)
+    setAuthToken(res.token)
+    setUser(res.user)
+    setModalOpen(false)
+  }, [])
 
   const loginWithArchive = useCallback(async (file: File, emailAddress = '') => {
     const res = await api.archiveLogin(file, emailAddress)
@@ -113,7 +123,8 @@ export function useAuth() {
     oauthError,
     openLogin,
     closeModal,
-    loginWithEmail,
+    registerAccount,
+    loginAccount,
     loginWithArchive,
     toggleStrictPrivacy,
     logout,
