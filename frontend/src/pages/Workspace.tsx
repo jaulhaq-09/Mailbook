@@ -125,6 +125,9 @@ export function Workspace({ user, nav, setNav, globalSearch, onWipeAccount }: Pr
   const [connectTab, setConnectTab] = useState<'gmail' | 'imap' | 'archive'>('gmail')
   const [showGmailHelp, setShowGmailHelp] = useState(false)
   const [activeAccountId, setActiveAccountId] = useState<string>('all')
+  const [pendingConfirm, setPendingConfirm] = useState<
+    { kind: 'account'; accountId: string; emailAddress: string } | { kind: 'wipe' } | null
+  >(null)
   const autoPromptedRef = useRef(false)
 
   const [replyText, setReplyText] = useState('')
@@ -378,16 +381,28 @@ export function Workspace({ user, nav, setNav, globalSearch, onWipeAccount }: Pr
     setNav('inbox')
   }
 
-  const handleRemoveAccount = async (accountId: string, emailAddress: string) => {
-    if (!window.confirm(`Remove ${emailAddress} and delete its saved credentials & synced emails?`)) return
+  const requestRemoveAccount = (accountId: string, emailAddress: string) => {
+    setPendingConfirm({ kind: 'account', accountId, emailAddress })
+  }
+
+  const executeConfirmedAction = async () => {
+    if (!pendingConfirm) return
+    if (pendingConfirm.kind === 'wipe') {
+      setPendingConfirm(null)
+      onWipeAccount()
+      return
+    }
+    const { accountId, emailAddress } = pendingConfirm
     setBusy(true)
     setError(null)
     try {
       await api.deleteAccount(accountId)
       if (activeAccountId === accountId) setActiveAccountId('all')
+      setPendingConfirm(null)
       setBanner(`Removed ${emailAddress}.`)
       await refreshAll()
     } catch (err) {
+      setPendingConfirm(null)
       setError(err instanceof Error ? err.message : 'Could not remove inbox')
     } finally {
       setBusy(false)
@@ -492,21 +507,9 @@ export function Workspace({ user, nav, setNav, globalSearch, onWipeAccount }: Pr
               Ask AI
             </span>
           </button>
-
-          <div className="nav-sep" />
-
-          <button type="button" className={nav === 'settings' ? 'on' : ''} onClick={() => setNav('settings')}>
-            <span className="nav-label">
-              <span className="nav-ico slate">
-                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2">
-                  <circle cx="12" cy="12" r="3" />
-                  <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.77 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
-                </svg>
-              </span>
-              Settings
-            </span>
-          </button>
         </div>
+
+        <div className="nav-sep" />
 
         <div className="side-mailboxes">
           <div className="side-mb-head">
@@ -551,7 +554,7 @@ export function Workspace({ user, nav, setNav, globalSearch, onWipeAccount }: Pr
                 type="button"
                 className="side-mb-del"
                 title={`Remove ${a.email_address}`}
-                onClick={() => void handleRemoveAccount(a.id, a.email_address)}
+                onClick={() => requestRemoveAccount(a.id, a.email_address)}
               >
                 &times;
               </button>
@@ -1417,7 +1420,10 @@ export function Workspace({ user, nav, setNav, globalSearch, onWipeAccount }: Pr
           <div className="panel-scroll view-enter">
             <div className="page-head">
               <div>
-                <h1>Settings &amp; Connected Accounts</h1>
+                <button type="button" className="link-btn subtle-link" onClick={() => setNav('overview')}>
+                  &larr; Back to Overview
+                </button>
+                <h1 style={{ marginTop: 4 }}>Settings &amp; Connected Accounts</h1>
                 <p>Manage mailboxes, AI analysis preferences, VIP sender rules, and privacy.</p>
               </div>
               <span className={`chip ${brief?.ai_enabled && !user.strict_local_privacy ? 'emerald' : 'violet'}`}>
@@ -1560,7 +1566,7 @@ export function Workspace({ user, nav, setNav, globalSearch, onWipeAccount }: Pr
                           type="button"
                           className="btn ghost"
                           disabled={busy}
-                          onClick={() => void handleRemoveAccount(a.id, a.email_address)}
+                          onClick={() => requestRemoveAccount(a.id, a.email_address)}
                         >
                           Remove
                         </button>
@@ -1572,11 +1578,7 @@ export function Workspace({ user, nav, setNav, globalSearch, onWipeAccount }: Pr
           type="button"
           className="btn danger"
           style={{ marginTop: 14 }}
-          onClick={() => {
-            if (window.confirm('Delete all synced emails, tasks, and encrypted credentials?')) {
-              onWipeAccount()
-            }
-          }}
+          onClick={() => setPendingConfirm({ kind: 'wipe' })}
         >
           Delete All My Data
         </button>
@@ -1832,6 +1834,59 @@ export function Workspace({ user, nav, setNav, globalSearch, onWipeAccount }: Pr
                   Skip for now
                 </button>
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {pendingConfirm && (
+        <div
+          className="modal-overlay"
+          onClick={() => {
+            if (!busy) setPendingConfirm(null)
+          }}
+        >
+          <div className="modal-card confirm-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="confirm-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2.2">
+                <path d="M3 6h18" />
+                <path d="M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2" />
+                <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
+                <path d="M10 11v6M14 11v6" />
+              </svg>
+            </div>
+            <h3>
+              {pendingConfirm.kind === 'wipe' ? 'Delete all MailBook data?' : 'Remove this inbox?'}
+            </h3>
+            {pendingConfirm.kind === 'account' && (
+              <div className="confirm-target">{pendingConfirm.emailAddress}</div>
+            )}
+            <p>
+              {pendingConfirm.kind === 'wipe'
+                ? 'All synced emails, tasks, VIP rules, and saved credentials will be permanently deleted from MailBook.'
+                : 'This disconnects the inbox from MailBook and deletes its synced messages and saved App Password. Your real email account stays untouched.'}
+            </p>
+            <div className="confirm-actions">
+              <button
+                type="button"
+                className="btn ghost"
+                disabled={busy}
+                onClick={() => setPendingConfirm(null)}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="btn danger-solid"
+                disabled={busy}
+                onClick={() => void executeConfirmedAction()}
+              >
+                {busy
+                  ? 'Removing...'
+                  : pendingConfirm.kind === 'wipe'
+                    ? 'Yes, Delete Everything'
+                    : 'Yes, Remove Inbox'}
+              </button>
             </div>
           </div>
         </div>
