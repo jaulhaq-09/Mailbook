@@ -24,8 +24,12 @@ router = APIRouter(tags=["inbox"])
 
 
 @router.get("/brief")
-async def get_brief(user: CurrentUser, svc: Svc) -> dict[str, Any]:
-    return await svc.inbox.get_brief(user.id)
+async def get_brief(
+    user: CurrentUser,
+    svc: Svc,
+    account_id: str | None = Query(default=None),
+) -> dict[str, Any]:
+    return await svc.inbox.get_brief(user.id, account_id=account_id)
 
 
 @router.get("/emails")
@@ -36,6 +40,7 @@ async def list_emails(
     q: str | None = Query(default=None),
     unread_only: bool = Query(default=False),
     include_archived: bool = Query(default=False),
+    account_id: str | None = Query(default=None),
 ) -> list[dict[str, Any]]:
     return await svc.inbox.list_emails(
         user.id,
@@ -43,6 +48,7 @@ async def list_emails(
         q=q,
         unread_only=unread_only,
         include_archived=include_archived,
+        account_id=account_id,
     )
 
 

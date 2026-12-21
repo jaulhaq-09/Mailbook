@@ -35,11 +35,12 @@ def utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
 
-def _serialize_email(msg: EmailMessage) -> dict[str, Any]:
+def _serialize_email(msg: EmailMessage, account_email: str = "") -> dict[str, Any]:
     a = msg.analysis
     return {
         "id": msg.id,
         "account_id": msg.account_id,
+        "account_email": account_email,
         "direction": msg.direction,
         "sender_name": msg.sender_name,
         "sender_email": msg.sender_email,
@@ -539,24 +540,33 @@ class InboxService:
                 updated += 1
         return updated
 
-    async def get_brief(self, user_id: str) -> dict[str, Any]:
+    async def get_brief(self, user_id: str, account_id: str | None = None) -> dict[str, Any]:
         async with self.db.sessionmaker() as session:
+            acc_rows = (
+                await session.execute(select(MailAccount.id, MailAccount.email_address).where(MailAccount.user_id == user_id))
+            ).all()
+            acc_map = {aid: addr for aid, addr in acc_rows}
+
+            active_conds = [
+                EmailMessage.user_id == user_id,
+                EmailMessage.is_archived.is_(False),
+                EmailMessage.direction == "incoming",
+            ]
+            tracker_conds = [EmailMessage.user_id == user_id]
+            wait_conds = [EmailMessage.user_id == user_id, EmailAnalysis.waiting_on_reply.is_(True)]
+            if account_id:
+                active_conds.append(EmailMessage.account_id == account_id)
+                tracker_conds.append(EmailMessage.account_id == account_id)
+                wait_conds.append(EmailMessage.account_id == account_id)
+
             total_active = (
-                await session.execute(
-                    select(func.count(EmailMessage.id)).where(
-                        EmailMessage.user_id == user_id,
-                        EmailMessage.is_archived.is_(False),
-                        EmailMessage.direction == "incoming",
-                    )
-                )
+                await session.execute(select(func.count(EmailMessage.id)).where(*active_conds))
             ).scalar_one()
 
             trackers_total = int(
                 (
                     await session.execute(
-                        select(func.coalesce(func.sum(EmailMessage.trackers_blocked), 0)).where(
-                            EmailMessage.user_id == user_id
-                        )
+                        select(func.coalesce(func.sum(EmailMessage.trackers_blocked), 0)).where(*tracker_conds)
                     )
                 ).scalar_one()
             )
@@ -566,7 +576,7 @@ class InboxService:
                     await session.execute(
                         select(func.count(EmailAnalysis.email_id))
                         .join(EmailMessage, EmailMessage.id == EmailAnalysis.email_id)
-                        .where(EmailMessage.user_id == user_id, EmailAnalysis.waiting_on_reply.is_(True))
+                        .where(*wait_conds)
                     )
                 ).scalar_one()
             )
@@ -575,11 +585,7 @@ class InboxService:
                 await session.execute(
                     select(EmailAnalysis.bucket, func.count(EmailAnalysis.email_id))
                     .join(EmailMessage, EmailMessage.id == EmailAnalysis.email_id)
-                    .where(
-                        EmailMessage.user_id == user_id,
-                        EmailMessage.is_archived.is_(False),
-                        EmailMessage.direction == "incoming",
-                    )
+                    .where(*active_conds)
                     .group_by(EmailAnalysis.bucket)
                 )
             ).all()
@@ -590,12 +596,7 @@ class InboxService:
                     select(EmailMessage)
                     .join(EmailAnalysis, EmailAnalysis.email_id == EmailMessage.id)
                     .options(selectinload(EmailMessage.analysis))
-                    .where(
-                        EmailMessage.user_id == user_id,
-                        EmailMessage.is_archived.is_(False),
-                        EmailMessage.direction == "incoming",
-                        EmailAnalysis.priority_score >= 7,
-                    )
+                    .where(*active_conds, EmailAnalysis.priority_score >= 7)
                     .order_by(EmailAnalysis.priority_score.desc(), EmailMessage.received_at.desc())
                     .limit(10)
                 )
@@ -622,7 +623,7 @@ class InboxService:
                 "updates": counts.get("updates", 0),
                 "noise": counts.get("noise", 0),
             },
-            "must_do": [_serialize_email(m) for m in urgent_rows],
+            "must_do": [_serialize_email(m, acc_map.get(m.account_id, "")) for m in urgent_rows],
             "tasks": [t.to_dict() for t in pending_tasks],
         }
 
@@ -634,16 +635,24 @@ class InboxService:
         q: str | None = None,
         unread_only: bool = False,
         include_archived: bool = False,
+        account_id: str | None = None,
         direction: str = "incoming",
         limit: int = 100,
     ) -> list[dict[str, Any]]:
         async with self.db.sessionmaker() as session:
+            acc_rows = (
+                await session.execute(select(MailAccount.id, MailAccount.email_address).where(MailAccount.user_id == user_id))
+            ).all()
+            acc_map = {aid: addr for aid, addr in acc_rows}
+
             stmt = (
                 select(EmailMessage)
                 .join(EmailAnalysis, EmailAnalysis.email_id == EmailMessage.id)
                 .options(selectinload(EmailMessage.analysis))
                 .where(EmailMessage.user_id == user_id, EmailMessage.direction == direction)
             )
+            if account_id:
+                stmt = stmt.where(EmailMessage.account_id == account_id)
             if not include_archived:
                 stmt = stmt.where(EmailMessage.is_archived.is_(False))
             if unread_only:
@@ -663,7 +672,7 @@ class InboxService:
                 )
             stmt = stmt.order_by(EmailAnalysis.priority_score.desc(), EmailMessage.received_at.desc()).limit(limit)
             rows = (await session.execute(stmt)).scalars().all()
-            return [_serialize_email(m) for m in rows]
+            return [_serialize_email(m, acc_map.get(m.account_id, "")) for m in rows]
 
     async def list_waiting_on(self, user_id: str) -> list[dict[str, Any]]:
         async with self.db.sessionmaker() as session:

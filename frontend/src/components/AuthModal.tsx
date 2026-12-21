@@ -1,5 +1,4 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { api } from '../api/client'
 import type { LoginTab } from '../hooks/useAuth'
 
 interface Props {
@@ -57,18 +56,6 @@ export function AuthModal({
     }
   }
 
-  const handleGoogleClick = async () => {
-    setError(null)
-    setBusy(true)
-    try {
-      const res = await api.gmailLoginUrl()
-      window.location.href = res.url
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Google sign-in is not configured on this server.')
-      setBusy(false)
-    }
-  }
-
   const handleArchiveChange = async (file: File) => {
     setError(null)
     setBusy(true)
@@ -99,12 +86,14 @@ export function AuthModal({
               ? 'Open Mail Archive'
               : tab === 'signup'
                 ? 'Create your MailBook account'
-                : 'Sign in to MailBook'}
+                : 'Welcome back'}
           </h2>
           <p>
             {tab === 'archive'
-              ? 'Analyze a Gmail Takeout .mbox, .eml, or .zip offline'
-              : 'Track your emails, deadlines & clean clutter in one workspace'}
+              ? 'Analyze an offline .mbox, .eml, or .zip export'
+              : tab === 'signup'
+                ? 'One account to track all your email inboxes & deadlines'
+                : 'Sign in to access your connected inboxes & tasks'}
           </p>
         </div>
 
@@ -166,7 +155,10 @@ export function AuthModal({
                 </div>
 
                 <div className="field">
-                  <label htmlFor="mb-pass">Password</label>
+                  <div className="field-label-row">
+                    <label htmlFor="mb-pass">Password</label>
+                    {tab === 'signup' && <span className="hint-sm">Min 6 characters</span>}
+                  </div>
                   <div className="pass-input-wrap">
                     <input
                       id="mb-pass"
@@ -174,7 +166,7 @@ export function AuthModal({
                       required
                       minLength={tab === 'signup' ? 6 : 1}
                       autoComplete={tab === 'signup' ? 'new-password' : 'current-password'}
-                      placeholder={tab === 'signup' ? 'At least 6 characters' : 'Enter your password'}
+                      placeholder={tab === 'signup' ? 'Create a strong password' : 'Enter your password'}
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
                     />
@@ -189,7 +181,7 @@ export function AuthModal({
                   </div>
                 </div>
 
-                <button type="submit" className="btn primary full" disabled={busy}>
+                <button type="submit" className="btn primary full auth-submit-btn" disabled={busy}>
                   {busy
                     ? tab === 'signup'
                       ? 'Creating account...'
@@ -200,31 +192,37 @@ export function AuthModal({
                 </button>
               </form>
 
-              <div className="auth-divider">
-                <span>or</span>
+              <div className="auth-switch-hint">
+                {tab === 'login' ? (
+                  <span>
+                    New to MailBook?{' '}
+                    <button
+                      type="button"
+                      className="link-btn"
+                      onClick={() => {
+                        setTab('signup')
+                        setError(null)
+                      }}
+                    >
+                      Create an account
+                    </button>
+                  </span>
+                ) : (
+                  <span>
+                    Already have an account?{' '}
+                    <button
+                      type="button"
+                      className="link-btn"
+                      onClick={() => {
+                        setTab('login')
+                        setError(null)
+                      }}
+                    >
+                      Log in
+                    </button>
+                  </span>
+                )}
               </div>
-
-              <button type="button" className="google-auth-btn" onClick={handleGoogleClick} disabled={busy}>
-                <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-                  <path
-                    fill="#4285F4"
-                    d="M23.52 12.27c0-.85-.08-1.68-.22-2.48H12v4.69h6.46a5.52 5.52 0 0 1-2.39 3.62v3.01h3.87c2.26-2.08 3.58-5.15 3.58-8.84z"
-                  />
-                  <path
-                    fill="#34A853"
-                    d="M12 24c3.24 0 5.95-1.07 7.94-2.9l-3.87-3.01c-1.07.72-2.45 1.15-4.07 1.15-3.13 0-5.78-2.11-6.73-4.96H1.27v3.11A12 12 0 0 0 12 24z"
-                  />
-                  <path
-                    fill="#FBBC05"
-                    d="M5.27 14.28A7.2 7.2 0 0 1 4.9 12c0-.79.14-1.56.37-2.28V6.61H1.27A12 12 0 0 0 0 12c0 1.94.46 3.77 1.27 5.39l4-3.11z"
-                  />
-                  <path
-                    fill="#EA4335"
-                    d="M12 4.76c1.76 0 3.34.61 4.59 1.8l3.44-3.44C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.27 6.61l4 3.11C6.22 6.87 8.87 4.76 12 4.76z"
-                  />
-                </svg>
-                Continue with Google
-              </button>
 
               <div className="auth-footer">
                 <button
@@ -235,7 +233,7 @@ export function AuthModal({
                     setError(null)
                   }}
                 >
-                  Have a .mbox or .eml export? Open offline &rarr;
+                  Have a .mbox or .eml file? Open offline &rarr;
                 </button>
               </div>
             </>

@@ -389,3 +389,76 @@ def test_mx_auto_detection_resolves_google_workspace_domain(client: TestClient) 
         detail = res.json()["detail"]
         assert "Google Workspace" in detail
         assert "imap.bmsit.in" not in detail
+
+
+def test_multi_mailbox_tracking_and_account_filtering(client: TestClient) -> None:
+    reg = client.post(
+        "/api/v1/auth/register",
+        json={"name": "Multi User", "email": "multi@example.com", "password": "secret-password-123"},
+    )
+    assert reg.status_code == 200
+    headers = {"Authorization": f"Bearer {reg.json()['token']}"}
+
+    now = datetime.now(timezone.utc)
+    mail_a = [
+        ParsedEmail(
+            external_id="a-1",
+            thread_id="ta1",
+            sender_name="Dean Office",
+            sender_email="dean@college.edu",
+            subject="Exam Hall Ticket",
+            snippet="Download before tomorrow.",
+            body_text="Urgent exam hall ticket notice due tomorrow.",
+            received_at=now,
+        )
+    ]
+    mail_b = [
+        ParsedEmail(
+            external_id="b-1",
+            thread_id="tb1",
+            sender_name="Alex HR",
+            sender_email="alex@startup.io",
+            subject="Offer discussion",
+            snippet="Quick call?",
+            body_text="Could you reply with your availability tomorrow?",
+            received_at=now,
+        )
+    ]
+
+    with (
+        patch("app.services.inbox.test_imap_connection", new=AsyncMock(return_value=None)),
+        patch("app.services.connectors.imap._query_mx_hosts", return_value=[]),
+        patch("app.services.inbox.fetch_imap_messages", new=AsyncMock(return_value=(mail_a, 1))),
+    ):
+        r1 = client.post(
+            "/api/v1/accounts/imap",
+            json={"email_address": "college@zoho.com", "password": "pw1"},
+            headers=headers,
+        )
+        assert r1.status_code == 200
+        acc1_id = r1.json()["account"]["id"]
+
+    with (
+        patch("app.services.inbox.test_imap_connection", new=AsyncMock(return_value=None)),
+        patch("app.services.connectors.imap._query_mx_hosts", return_value=[]),
+        patch("app.services.inbox.fetch_imap_messages", new=AsyncMock(return_value=(mail_b, 1))),
+    ):
+        r2 = client.post(
+            "/api/v1/accounts/imap",
+            json={"email_address": "work@yahoo.com", "password": "pw2"},
+            headers=headers,
+        )
+        assert r2.status_code == 200
+        acc2_id = r2.json()["account"]["id"]
+
+    # Combined list has both mailboxes + account_email metadata
+    all_emails = client.get("/api/v1/emails", headers=headers).json()
+    assert len(all_emails) == 2
+    assert {e["account_email"] for e in all_emails} == {"college@zoho.com", "work@yahoo.com"}
+
+    # Filtered list + brief return only selected mailbox
+    only_a = client.get(f"/api/v1/emails?account_id={acc1_id}", headers=headers).json()
+    assert len(only_a) == 1 and only_a[0]["subject"] == "Exam Hall Ticket"
+
+    brief_b = client.get(f"/api/v1/brief?account_id={acc2_id}", headers=headers).json()
+    assert brief_b["total_active"] == 1

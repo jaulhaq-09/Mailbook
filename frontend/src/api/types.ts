@@ -54,6 +54,7 @@ export interface EmailAnalysis {
 export interface EmailItem {
   id: string
   account_id: string
+  account_email?: string
   direction: 'incoming' | 'sent'
   sender_name: string
   sender_email: string

@@ -142,16 +142,16 @@ def friendly_imap_error(imap_host: str, password: str, exc: Exception, email_add
             if domain and domain not in ("gmail.com", "googlemail.com"):
                 return (
                     f"@{domain} runs on Google Workspace, which blocks regular passwords. "
-                    "Switch to the 'Gmail' tab and click 'Connect Gmail with Google', or use a 16-character App Password."
+                    "Use a 16-character Google App Password under Google Account → Security → App passwords."
                 )
             if len(password.replace(" ", "")) != 16:
                 return (
-                    "Gmail does not allow your regular Google password here. "
-                    "Switch to the 'Gmail' tab and click 'Connect Gmail with Google', or enter a 16-character Google App Password."
+                    "Gmail requires a 16-character App Password (regular Google passwords are blocked). "
+                    "Create one in Google Account → Security → App passwords and paste it above."
                 )
             return (
-                "Incorrect Gmail address or App Password. Double-check your 16-character App Password, "
-                "or click 'Connect Gmail with Google' in the Gmail tab."
+                "Incorrect Gmail address or 16-character App Password. "
+                "Please double-check the App Password generated in Google Account Security."
             )
         if any(d in imap_host.lower() for d in ("office365", "outlook", "yahoo")):
             return (

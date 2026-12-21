@@ -117,12 +117,16 @@ export const api = {
   },
 
   // Brief, Emails, Waiting-On & Cleaner
-  getBrief: () => request<BriefSummary>('/brief'),
-  listEmails: (params?: { bucket?: Bucket | 'all'; q?: string; unread_only?: boolean }) => {
+  getBrief: (account_id?: string) => {
+    const suffix = account_id ? `?account_id=${encodeURIComponent(account_id)}` : ''
+    return request<BriefSummary>(`/brief${suffix}`)
+  },
+  listEmails: (params?: { bucket?: Bucket | 'all'; q?: string; unread_only?: boolean; account_id?: string }) => {
     const qs = new URLSearchParams()
     if (params?.bucket && params.bucket !== 'all') qs.set('bucket', params.bucket)
     if (params?.q) qs.set('q', params.q)
     if (params?.unread_only) qs.set('unread_only', 'true')
+    if (params?.account_id) qs.set('account_id', params.account_id)
     const suffix = qs.toString() ? `?${qs.toString()}` : ''
     return request<EmailItem[]>(`/emails${suffix}`)
   },

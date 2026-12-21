@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { api, ApiError, setAuthToken } from '../api/client'
 import { CountdownBadge } from '../components/CountdownBadge'
 import type {
@@ -123,8 +123,9 @@ export function Workspace({ user, nav, setNav, globalSearch, onWipeAccount }: Pr
   const [showOnboardServer, setShowOnboardServer] = useState(false)
   const [connectModalOpen, setConnectModalOpen] = useState(false)
   const [connectTab, setConnectTab] = useState<'gmail' | 'imap' | 'archive'>('gmail')
-  const [showGmailAppForm, setShowGmailAppForm] = useState(false)
-  const [dismissedConnect, setDismissedConnect] = useState(false)
+  const [showGmailHelp, setShowGmailHelp] = useState(false)
+  const [activeAccountId, setActiveAccountId] = useState<string>('all')
+  const autoPromptedRef = useRef(false)
 
   const [replyText, setReplyText] = useState('')
   const [replyTone, setReplyTone] = useState<'formal' | 'friendly' | 'brief' | 'decline' | 'followup'>('formal')
@@ -149,21 +150,24 @@ export function Workspace({ user, nav, setNav, globalSearch, onWipeAccount }: Pr
 
   const refreshAll = useCallback(async () => {
     try {
+      const selectedAcc = activeAccountId === 'all' ? undefined : activeAccountId
       const [b, accs, ts, rs, list, wait, senders] = await Promise.all([
-        api.getBrief(),
+        api.getBrief(selectedAcc),
         api.listAccounts(),
         api.listTasks(),
         api.listRules(),
-        api.listEmails({ bucket, q: globalSearch, unread_only: unreadOnly }),
+        api.listEmails({ bucket, q: globalSearch, unread_only: unreadOnly, account_id: selectedAcc }),
         api.listWaitingOn(),
         api.listNoisySenders(),
       ])
       setBrief(b)
       setAccounts(accs)
-      if (accs.length === 0 && !dismissedConnect) {
+      if (activeAccountId !== 'all' && !accs.some((a) => a.id === activeAccountId)) {
+        setActiveAccountId('all')
+      }
+      if (accs.length === 0 && !autoPromptedRef.current) {
+        autoPromptedRef.current = true
         setConnectModalOpen(true)
-      } else if (accs.length > 0) {
-        setConnectModalOpen(false)
       }
       setTasks(ts)
       setRules(rs)
@@ -179,7 +183,7 @@ export function Workspace({ user, nav, setNav, globalSearch, onWipeAccount }: Pr
       }
       setError(err instanceof Error ? err.message : 'Failed to load workspace')
     }
-  }, [bucket, globalSearch, unreadOnly])
+  }, [bucket, globalSearch, unreadOnly, activeAccountId])
 
   useEffect(() => {
     void refreshAll()
@@ -374,10 +378,27 @@ export function Workspace({ user, nav, setNav, globalSearch, onWipeAccount }: Pr
     setNav('inbox')
   }
 
+  const handleRemoveAccount = async (accountId: string, emailAddress: string) => {
+    if (!window.confirm(`Remove ${emailAddress} and delete its saved credentials & synced emails?`)) return
+    setBusy(true)
+    setError(null)
+    try {
+      await api.deleteAccount(accountId)
+      if (activeAccountId === accountId) setActiveAccountId('all')
+      setBanner(`Removed ${emailAddress}.`)
+      await refreshAll()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not remove inbox')
+    } finally {
+      setBusy(false)
+    }
+  }
+
   const counts = brief?.bucket_counts || { urgent: 0, people: 0, documents: 0, updates: 0, noise: 0 }
   const totalSynced = accounts.reduce((acc, a) => acc + (a.synced_count || 0), 0)
   const totalEst = accounts.reduce((acc, a) => acc + (a.total_estimated || 0), 0)
   const firstName = (user.name || user.email.split('@')[0]).split(' ')[0]
+  const gmailCodeLen = imapPass.replace(/\s+/g, '').length
   const pendingTasks = tasks.filter((t) => t.status === 'pending')
   const nowMs = Date.now()
   const activeUpcomingTasks = pendingTasks.filter((t) => !t.due_at || new Date(t.due_at).getTime() >= nowMs)
@@ -485,6 +506,57 @@ export function Workspace({ user, nav, setNav, globalSearch, onWipeAccount }: Pr
               Settings
             </span>
           </button>
+        </div>
+
+        <div className="side-mailboxes">
+          <div className="side-mb-head">
+            <span>TRACKED INBOXES</span>
+            <button
+              type="button"
+              className="link-btn"
+              onClick={() => {
+                setError(null)
+                setConnectTab('gmail')
+                setConnectModalOpen(true)
+              }}
+            >
+              + Add
+            </button>
+          </div>
+          {accounts.length > 1 && (
+            <button
+              type="button"
+              className={`side-mb-btn ${activeAccountId === 'all' ? 'on' : ''}`}
+              onClick={() => setActiveAccountId('all')}
+            >
+              <span>All Inboxes ({accounts.length})</span>
+              <em>{totalSynced}</em>
+            </button>
+          )}
+          {accounts.map((a) => (
+            <div key={a.id} className={`side-mb-row ${activeAccountId === a.id ? 'on' : ''}`}>
+              <button
+                type="button"
+                className="side-mb-main"
+                onClick={() => setActiveAccountId((prev) => (prev === a.id && accounts.length > 1 ? 'all' : a.id))}
+                title={a.email_address}
+              >
+                <span className="side-mb-addr">
+                  <i className={`dot ${a.sync_status === 'syncing' ? 'pulse' : 'live'}`} />
+                  {a.email_address}
+                </span>
+                <em>{a.synced_count}</em>
+              </button>
+              <button
+                type="button"
+                className="side-mb-del"
+                title={`Remove ${a.email_address}`}
+                onClick={() => void handleRemoveAccount(a.id, a.email_address)}
+              >
+                &times;
+              </button>
+            </div>
+          ))}
         </div>
 
         <div className="ws-side-footer">
@@ -719,6 +791,9 @@ export function Workspace({ user, nav, setNav, globalSearch, onWipeAccount }: Pr
                           {item.attachment_names.length > 0 && (
                             <span className="chip violet">📎 {item.attachment_names[0]}</span>
                           )}
+                          {accounts.length > 1 && item.account_email && (
+                            <span className="chip acc-source-chip">{item.account_email}</span>
+                          )}
                         </div>
                       </article>
                     ))
@@ -804,7 +879,7 @@ export function Workspace({ user, nav, setNav, globalSearch, onWipeAccount }: Pr
                         </div>
                         <div className="row-subj">{e.subject}</div>
                         <div className="row-snip">{e.analysis.tldr_bullets[0] || e.snippet}</div>
-                        {(e.analysis.deadlines[0] || e.attachment_names.length > 0) && (
+                        {(e.analysis.deadlines[0] || e.attachment_names.length > 0 || (accounts.length > 1 && e.account_email)) && (
                           <div className="row-tags">
                             {e.analysis.deadlines[0] && (
                               <CountdownBadge
@@ -813,6 +888,9 @@ export function Workspace({ user, nav, setNav, globalSearch, onWipeAccount }: Pr
                               />
                             )}
                             {e.attachment_names.length > 0 && <span className="chip violet">PDF</span>}
+                            {accounts.length > 1 && e.account_email && (
+                              <span className="chip acc-source-chip">{e.account_email}</span>
+                            )}
                           </div>
                         )}
                       </div>
@@ -836,6 +914,9 @@ export function Workspace({ user, nav, setNav, globalSearch, onWipeAccount }: Pr
                       )}
                       {selected.trackers_blocked > 0 && (
                         <span className="chip emerald">🛡 {selected.trackers_blocked} trackers blocked</span>
+                      )}
+                      {accounts.length > 1 && selected.account_email && (
+                        <span className="chip acc-source-chip">{selected.account_email}</span>
                       )}
                     </div>
                     <div className="detail-actions">
@@ -1366,25 +1447,22 @@ export function Workspace({ user, nav, setNav, globalSearch, onWipeAccount }: Pr
 
               <section className="box">
                 <div className="box-head-row">
-                  <h3>Import Archive &amp; Connect Gmail</h3>
+                  <h3>Import Archive &amp; Quick Tools</h3>
                 </div>
                 <p className="muted" style={{ marginTop: 0, fontSize: '0.88rem' }}>
-                  Link another Gmail account, re-run smart triage, or upload an offline .mbox / .eml export.
+                  Add another email via App Password, re-run smart triage, or upload an offline .mbox / .eml export.
                 </p>
                 <div className="btn-row" style={{ marginBottom: 14 }}>
                   <button
                     type="button"
                     className="btn primary"
-                    onClick={async () => {
-                      try {
-                        const r = await api.gmailAuthUrl()
-                        window.location.href = r.url
-                      } catch (err) {
-                        setError(err instanceof Error ? err.message : 'Google OAuth unavailable')
-                      }
+                    onClick={() => {
+                      setError(null)
+                      setConnectTab('gmail')
+                      setConnectModalOpen(true)
                     }}
                   >
-                    + Connect Gmail (OAuth)
+                    + Add Email to Track
                   </button>
                   <button
                     type="button"
@@ -1454,19 +1532,41 @@ export function Workspace({ user, nav, setNav, globalSearch, onWipeAccount }: Pr
               </section>
 
               <section className="box danger-box">
-                <h3>Connected Mailboxes &amp; Privacy</h3>
+                <div className="box-head-row">
+                  <h3>Connected Mailboxes ({accounts.length})</h3>
+                  <button
+                    type="button"
+                    className="btn soft-btn"
+                    onClick={() => {
+                      setError(null)
+                      setConnectTab('gmail')
+                      setConnectModalOpen(true)
+                    }}
+                  >
+                    + Add Inbox
+                  </button>
+                </div>
                 <div className="acc-list">
-                  {accounts.map((a) => (
-                    <div key={a.id} className="acc-row">
-                      <div>
-                        <strong>{a.email_address}</strong>
-                        <span className="muted"> ({a.synced_count} synced)</span>
+                  {accounts.length === 0 ? (
+                    <p className="muted" style={{ fontSize: '0.86rem' }}>No mailboxes connected yet.</p>
+                  ) : (
+                    accounts.map((a) => (
+                      <div key={a.id} className="acc-row">
+                        <div>
+                          <strong>{a.email_address}</strong>
+                          <span className="muted"> ({a.synced_count} synced)</span>
+                        </div>
+                        <button
+                          type="button"
+                          className="btn ghost"
+                          disabled={busy}
+                          onClick={() => void handleRemoveAccount(a.id, a.email_address)}
+                        >
+                          Remove
+                        </button>
                       </div>
-                      <button type="button" className="btn ghost" onClick={() => void api.deleteAccount(a.id).then(refreshAll)}>
-                        Remove
-                      </button>
-                    </div>
-                  ))}
+                    ))
+                  )}
                 </div>
         <button
           type="button"
@@ -1490,7 +1590,6 @@ export function Workspace({ user, nav, setNav, globalSearch, onWipeAccount }: Pr
         <div
           className="modal-overlay"
           onClick={() => {
-            setDismissedConnect(true)
             setConnectModalOpen(false)
           }}
         >
@@ -1500,22 +1599,21 @@ export function Workspace({ user, nav, setNav, globalSearch, onWipeAccount }: Pr
               className="icon-close auth-close"
               aria-label="Close"
               onClick={() => {
-                setDismissedConnect(true)
                 setConnectModalOpen(false)
               }}
             >
               &times;
             </button>
 
-            <div className="auth-header">
-              <div className="logo auth-logo">
-                <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2.2">
+            <div className="auth-header connect-header">
+              <div className="logo auth-logo sm-logo">
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2.2">
                   <rect x="3" y="5" width="18" height="14" rx="2" />
                   <path d="m3 7 9 6 9-6" />
                 </svg>
               </div>
-              <h2>Connect an email to track</h2>
-              <p>Welcome, {firstName} &mdash; pick your email provider to start syncing</p>
+              <h2>Track an Email</h2>
+              <p>Connect your inbox to organize emails &amp; deadlines automatically</p>
             </div>
 
             <div className="modal-body auth-body">
@@ -1555,96 +1653,80 @@ export function Workspace({ user, nav, setNav, globalSearch, onWipeAccount }: Pr
               </div>
 
               {connectTab === 'gmail' && (
-                <div className="stack-form">
-                  <button
-                    type="button"
-                    className="google-auth-btn"
-                    disabled={busy}
-                    onClick={async () => {
-                      setError(null)
-                      try {
-                        const r = await api.gmailAuthUrl()
-                        window.location.href = r.url
-                      } catch (err) {
-                        setError(err instanceof Error ? err.message : 'Google OAuth unavailable')
-                      }
-                    }}
-                  >
-                    <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-                      <path
-                        fill="#4285F4"
-                        d="M23.52 12.27c0-.85-.08-1.68-.22-2.48H12v4.69h6.46a5.52 5.52 0 0 1-2.39 3.62v3.01h3.87c2.26-2.08 3.58-5.15 3.58-8.84z"
-                      />
-                      <path
-                        fill="#34A853"
-                        d="M12 24c3.24 0 5.95-1.07 7.94-2.9l-3.87-3.01c-1.07.72-2.45 1.15-4.07 1.15-3.13 0-5.78-2.11-6.73-4.96H1.27v3.11A12 12 0 0 0 12 24z"
-                      />
-                      <path
-                        fill="#FBBC05"
-                        d="M5.27 14.28A7.2 7.2 0 0 1 4.9 12c0-.79.14-1.56.37-2.28V6.61H1.27A12 12 0 0 0 0 12c0 1.94.46 3.77 1.27 5.39l4-3.11z"
-                      />
-                      <path
-                        fill="#EA4335"
-                        d="M12 4.76c1.76 0 3.34.61 4.59 1.8l3.44-3.44C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.27 6.61l4 3.11C6.22 6.87 8.87 4.76 12 4.76z"
-                      />
-                    </svg>
-                    Connect Gmail with Google
-                  </button>
-
-                  <div className="auth-divider">
-                    <span>or</span>
+                <form className="stack-form" onSubmit={handleConnectImap}>
+                  <div className="app-code-bar">
+                    <div>
+                      <strong>Gmail App Password</strong>
+                      <span>Use a 16-digit Google App Password</span>
+                    </div>
+                    <div className="app-code-actions">
+                      <button
+                        type="button"
+                        className="btn ghost xs-btn"
+                        onClick={() => setShowGmailHelp((h) => !h)}
+                      >
+                        {showGmailHelp ? 'Hide' : 'How?'}
+                      </button>
+                      <a
+                        href="https://myaccount.google.com/apppasswords"
+                        target="_blank"
+                        rel="noreferrer"
+                        className="btn soft-btn xs-btn"
+                      >
+                        Get Code &#8599;
+                      </a>
+                    </div>
                   </div>
 
-                  {!showGmailAppForm ? (
-                    <button
-                      type="button"
-                      className="btn soft-btn full"
-                      onClick={() => setShowGmailAppForm(true)}
-                    >
-                      Use 16-character Gmail App Password
-                    </button>
-                  ) : (
-                    <form className="stack-form" onSubmit={handleConnectImap}>
-                      <div className="field">
-                        <label htmlFor="cn-gmail">Gmail Address</label>
-                        <input
-                          id="cn-gmail"
-                          type="email"
-                          required
-                          placeholder="you@gmail.com"
-                          value={imapEmail}
-                          onChange={(e) => setImapEmail(e.target.value)}
-                        />
-                      </div>
-                      <div className="field">
-                        <label htmlFor="cn-gmail-pass">16-Character App Password</label>
-                        <div className="pass-input-wrap">
-                          <input
-                            id="cn-gmail-pass"
-                            type={imapPassShow ? 'text' : 'password'}
-                            required
-                            placeholder="xxxx xxxx xxxx xxxx"
-                            value={imapPass}
-                            onChange={(e) => setImapPass(e.target.value)}
-                          />
-                          <button
-                            type="button"
-                            className="pass-eye-btn"
-                            onClick={() => setImapPassShow((s) => !s)}
-                          >
-                            {imapPassShow ? 'Hide' : 'Show'}
-                          </button>
-                        </div>
-                        <span className="hint-sm">
-                          Find this under Google Account &rarr; Security &rarr; 2-Step Verification &rarr; App passwords.
-                        </span>
-                      </div>
-                      <button type="submit" className="btn primary full" disabled={busy}>
-                        {busy ? 'Connecting...' : 'Connect & Start Tracking'}
-                      </button>
-                    </form>
+                  {showGmailHelp && (
+                    <ol className="mini-guide-list">
+                      <li>Turn on <b>2-Step Verification</b> in your Google Account.</li>
+                      <li>Click <b>Get Code &#8599;</b> above, type <b>MailBook</b>, and click Create.</li>
+                      <li>Copy &amp; paste the 16-character code below (spaces auto-removed).</li>
+                    </ol>
                   )}
-                </div>
+
+                  <div className="field">
+                    <label htmlFor="cn-gmail">Gmail Address</label>
+                    <input
+                      id="cn-gmail"
+                      type="email"
+                      required
+                      placeholder="you@gmail.com or college email"
+                      value={imapEmail}
+                      onChange={(e) => setImapEmail(e.target.value)}
+                    />
+                  </div>
+                  <div className="field">
+                    <div className="field-label-row">
+                      <label htmlFor="cn-gmail-pass">16-Character Code</label>
+                      <span className={`char-pill ${gmailCodeLen === 16 ? 'ok' : ''}`}>
+                        {gmailCodeLen === 16 ? '✓ Ready' : `${gmailCodeLen} / 16`}
+                      </span>
+                    </div>
+                    <div className="pass-input-wrap">
+                      <input
+                        id="cn-gmail-pass"
+                        type={imapPassShow ? 'text' : 'password'}
+                        required
+                        placeholder="xxxx xxxx xxxx xxxx"
+                        value={imapPass}
+                        onChange={(e) => setImapPass(e.target.value)}
+                      />
+                      <button
+                        type="button"
+                        className="pass-eye-btn"
+                        onClick={() => setImapPassShow((s) => !s)}
+                      >
+                        {imapPassShow ? 'Hide' : 'Show'}
+                      </button>
+                    </div>
+                  </div>
+                  <button type="submit" className="btn primary full auth-submit-btn" disabled={busy}>
+                    {busy ? 'Connecting...' : 'Connect & Start Tracking'}
+                  </button>
+                  <p className="vault-note">Encrypted &amp; private &mdash; remove anytime.</p>
+                </form>
               )}
 
               {connectTab === 'imap' && (
@@ -1742,13 +1824,12 @@ export function Workspace({ user, nav, setNav, globalSearch, onWipeAccount }: Pr
               <div className="auth-footer">
                 <button
                   type="button"
-                  className="link-btn subtle-link"
+                  className="skip-btn"
                   onClick={() => {
-                    setDismissedConnect(true)
                     setConnectModalOpen(false)
                   }}
                 >
-                  Skip for now &mdash; explore dashboard
+                  Skip for now
                 </button>
               </div>
             </div>
